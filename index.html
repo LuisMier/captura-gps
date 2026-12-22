@@ -150,7 +150,7 @@
       </p>
     </section>
 
-    <!-- Barra de acciones de exportación y limpieza -->
+    <!-- Barra de acciones de envío y limpieza -->
     <section class="flex flex-col sm:flex-row gap-2.5">
       <button
         id="btnExportCsv"
@@ -158,7 +158,7 @@
         class="flex-1 min-h-[52px] rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow-md transition disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
         </svg>
         Enviar Ubicaciones
       </button>
@@ -254,7 +254,8 @@
     /**
      * Aplicación: Captura GPS de Campo
      * - Persistencia en localStorage
-     * - Exportación CSV con UTF-8 BOM (\uFEFF) para QGIS y Microsoft Excel
+     * - Envío nativo de CSV vía Web Share API (WhatsApp, Gmail, etc.) con respaldo de descarga automática
+     * - CSV UTF-8 con BOM (\uFEFF) para QGIS y Microsoft Excel
      * - CRS fijo en EPSG:4326 (WGS84)
      */
     (function () {
@@ -517,7 +518,6 @@
           els.noteInput.value = '';
           showToast(`Punto #${newPoint.id} guardado (±${Math.round(newPoint.precision_m)} m)`);
         } catch (err) {
-          // Si ya existía un fix reciente en pantalla, ofrecer usarlo o simplemente informar el error
           showToast(err.message || 'No se pudo guardar el punto.', true);
         } finally {
           els.btnSavePoint.disabled = false;
@@ -681,10 +681,23 @@
         return str;
       }
 
-      // Exportar CSV UTF-8 con BOM (\uFEFF) para QGIS y Excel
-      function handleExportCsv() {
+      // Descarga clásica de respaldo si el navegador no soporta compartir archivos
+      function descargarCsvFallback(blob, fileName) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`Archivo ${fileName} descargado.`);
+      }
+
+      // Enviar ubicaciones (CSV UTF-8 con BOM) vía menú nativo de compartir (WhatsApp, Gmail, etc.)
+      async function handleSendLocations() {
         if (points.length === 0) {
-          showToast('No hay puntos para exportar.', true);
+          showToast('No hay puntos para enviar.', true);
           return;
         }
 
@@ -710,7 +723,6 @@
         // Prefijo BOM UTF-8 (\uFEFF) => utf-8-sig
         const csvContent = '\uFEFF' + csvLines.join('\r\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
 
         const now = new Date();
         const pad = (n) => String(n).padStart(2, '0');
@@ -718,15 +730,28 @@
           now.getDate()
         )}_${pad(now.getHours())}${pad(now.getMinutes())}.csv`;
 
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', fileName);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const csvFile = new File([blob], fileName, { type: 'text/csv' });
 
-        showToast(`Archivo ${fileName} descargado.`);
+        // Intentar abrir el menú nativo de compartir del celular (WhatsApp, Gmail, etc.)
+        if (navigator.canShare && navigator.canShare({ files: [csvFile] })) {
+          try {
+            await navigator.share({
+              title: 'Ubicaciones GPS',
+              text: `Adjunto ${sortedPoints.length} ubicaciones registradas en campo.`,
+              files: [csvFile],
+            });
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              // El usuario canceló el menú de compartir sin error
+              return;
+            }
+            console.warn('No se pudo compartir archivo, usando descarga de respaldo:', err);
+          }
+        }
+
+        // Respaldo automático si el dispositivo/navegador no admite adjuntar archivos
+        descargarCsvFallback(blob, fileName);
       }
 
       // Limpiar toda la lista con confirmación previa
@@ -734,7 +759,7 @@
         if (points.length === 0) return;
         openConfirmModal(
           '¿Limpiar toda la lista?',
-          `Se borrarán los ${points.length} puntos guardados en este celular. Asegúrate de haber exportado el CSV primero.`,
+          `Se borrarán los ${points.length} puntos guardados en este celular. Asegúrate de haber enviado o descargado el CSV primero.`,
           () => {
             points = [];
             nextId = 1;
@@ -754,7 +779,7 @@
         });
 
         els.btnSavePoint.addEventListener('click', handleSavePoint);
-        els.btnExportCsv.addEventListener('click', handleExportCsv);
+        els.btnExportCsv.addEventListener('click', handleSendLocations);
         els.btnClearList.addEventListener('click', handleClearList);
 
         // Eventos modal edición
