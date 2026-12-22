@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Captura GPS de Campo</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fuente Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Ajustes para mejor legibilidad y tacto en exteriores/móviles */
+    body {
+      background-color: #090d16;
+      color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .safe-bottom {
+      padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+    }
+    /* Animación suave para el pulso de estado GPS */
+    @keyframes gpsPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.92); }
+    }
+    .animate-gps {
+      animation: gpsPulse 1.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="font-sans min-h-screen antialiased selection:bg-emerald-500 selection:text-slate-950">
+
+  <!-- Contenedor principal mobile-first -->
+  <main class="max-w-lg mx-auto px-4 pt-4 pb-10 safe-bottom space-y-5">
+
+    <!-- Encabezado compacto -->
+    <header class="flex items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+      <div>
+        <h1 class="text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z"/>
+              <circle cx="12" cy="11" r="2.2" fill="currentColor"/>
+            </svg>
+          </span>
+          Captura GPS
+        </h1>
+        <p class="text-xs text-slate-400 mt-0.5">Registro de campo • EPSG:4326 (WGS84)</p>
+      </div>
+      <div class="text-right">
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-slate-900 border border-slate-700 px-3 py-1 text-xs font-semibold text-emerald-300">
+          <span id="headerCount">0</span> puntos
+        </span>
+      </div>
+    </header>
+
+    <!-- Aviso de contexto no seguro (HTTPS / localhost) si aplica -->
+    <div id="httpsWarning" class="hidden rounded-2xl border border-amber-500/50 bg-amber-950/50 p-3.5 text-sm text-amber-100">
+      <div class="flex gap-2.5">
+        <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0 3.75h.008M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+        </svg>
+        <p class="leading-snug">
+          <strong class="font-semibold text-amber-300">Atención:</strong> En celulares, el navegador suele exigir <strong>HTTPS</strong> o <strong>localhost</strong> para habilitar el GPS. Si abriste este archivo de forma local, súbelo a un hosting HTTPS gratuito (como GitHub Pages o Netlify) o úsalo desde localhost.
+        </p>
+      </div>
+    </div>
+
+    <!-- Tarjeta de estado GPS -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-700/90 p-4 shadow-lg space-y-3.5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span id="gpsDot" class="h-3.5 w-3.5 rounded-full bg-slate-500 shrink-0"></span>
+          <div>
+            <p id="gpsStatusText" class="text-sm font-bold text-slate-100">GPS sin lectura aún</p>
+            <p id="gpsSubText" class="text-xs text-slate-400">Pulsa actualizar para obtener tu posición</p>
+          </div>
+        </div>
+        <span id="accuracyBadge" class="hidden shrink-0 rounded-xl px-2.5 py-1 text-xs font-bold border"></span>
+      </div>
+
+      <!-- Lectura numérica actual -->
+      <div class="grid grid-cols-2 gap-2.5 bg-slate-950/90 border border-slate-800 rounded-xl p-3 font-mono text-sm">
+        <div>
+          <span class="block text-[11px] uppercase tracking-wider text-slate-400 font-sans font-semibold">Latitud</span>
+          <span id="latDisplay" class="text-white font-semibold">—</span>
+        </div>
+        <div>
+          <span class="block text-[11px] uppercase tracking-wider text-slate-400 font-sans font-semibold">Longitud</span>
+          <span id="lonDisplay" class="text-white font-semibold">—</span>
+        </div>
+      </div>
+
+      <!-- Mensaje de error de geolocalización -->
+      <div id="gpsErrorBox" class="hidden rounded-xl border border-rose-500/50 bg-rose-950/60 p-3 text-sm text-rose-100 leading-snug"></div>
+
+      <!-- Botón grande para obtener / actualizar ubicación -->
+      <button
+        id="btnRefreshGps"
+        type="button"
+        class="w-full min-h-[52px] rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.99] border border-slate-600 text-white font-bold text-base flex items-center justify-center gap-2.5 transition"
+      >
+        <svg id="refreshIcon" class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+        </svg>
+        <span id="btnRefreshLabel">Obtener / Actualizar ubicación</span>
+      </button>
+    </section>
+
+    <!-- Formulario de captura rápida -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-700/90 p-4 shadow-lg space-y-3.5">
+      <div>
+        <label for="noteInput" class="block text-sm font-bold text-slate-200 mb-1.5">
+          Nota breve del punto
+        </label>
+        <textarea
+          id="noteInput"
+          rows="2"
+          placeholder="Ej: Esquina semáforo, banco roto, árbol caído..."
+          class="w-full rounded-xl bg-slate-950 border-2 border-slate-700 focus:border-emerald-400 focus:outline-none px-3.5 py-3 text-base text-white placeholder:text-slate-500 resize-none"
+        ></textarea>
+      </div>
+
+      <button
+        id="btnSavePoint"
+        type="button"
+        class="w-full min-h-[58px] rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-extrabold text-lg flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition disabled:opacity-60 disabled:cursor-not-allowed"
+      >
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
+        </svg>
+        <span id="btnSaveLabel">Guardar punto</span>
+      </button>
+      <p class="text-[11px] text-center text-slate-400">
+        Si aún no tienes lectura o quieres refrescarla, el botón obtendrá la ubicación GPS actual antes de guardar.
+      </p>
+    </section>
+
+    <!-- Barra de acciones de envío y limpieza -->
+    <section class="flex flex-col sm:flex-row gap-2.5">
+      <button
+        id="btnExportCsv"
+        type="button"
+        class="flex-1 min-h-[52px] rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow-md transition disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
+        </svg>
+        Enviar Ubicaciones
+      </button>
+
+      <button
+        id="btnClearList"
+        type="button"
+        class="min-h-[52px] px-5 rounded-xl bg-slate-900 hover:bg-rose-950/80 active:scale-[0.99] border border-rose-500/40 text-rose-300 font-bold text-sm flex items-center justify-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3m-7 0h8"/>
+        </svg>
+        Limpiar lista
+      </button>
+    </section>
+
+    <!-- Lista de puntos guardados -->
+    <section class="space-y-3 pt-1">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-extrabold text-white">
+          Puntos guardados
+        </h2>
+        <span id="listCountText" class="text-xs font-semibold text-slate-400">Total: 0</span>
+      </div>
+
+      <!-- Estado vacío -->
+      <div id="emptyState" class="rounded-2xl border border-dashed border-slate-700 bg-slate-900/40 p-6 text-center">
+        <p class="text-sm font-semibold text-slate-300">Todavía no hay puntos guardados</p>
+        <p class="text-xs text-slate-500 mt-1">Escribe una nota breve y pulsa «Guardar punto» para iniciar tu recorrido.</p>
+      </div>
+
+      <!-- Contenedor dinámico de tarjetas -->
+      <div id="pointsList" class="space-y-2.5"></div>
+    </section>
+
+  </main>
+
+  <!-- Notificación tipo Toast -->
+  <div
+    id="toast"
+    role="status"
+    aria-live="polite"
+    class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm rounded-xl bg-slate-800 border border-slate-600 px-4 py-3 text-center text-sm font-semibold text-white shadow-2xl opacity-0 translate-y-4 transition-all duration-200"
+  ></div>
+
+  <!-- Modal personalizado para Editar nota (sin prompt) -->
+  <div id="editModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-extrabold text-white">Editar nota del punto <span id="editPointIdLabel" class="text-emerald-400"></span></h3>
+        <button id="btnCloseEdit" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="Cerrar">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <textarea
+        id="editNoteInput"
+        rows="3"
+        class="w-full rounded-xl bg-slate-950 border-2 border-slate-700 focus:border-emerald-400 focus:outline-none px-3.5 py-3 text-base text-white resize-none"
+        placeholder="Escribe la nota descriptiva..."
+      ></textarea>
+      <div class="flex gap-2.5">
+        <button id="btnCancelEdit" type="button" class="flex-1 min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm">
+          Cancelar
+        </button>
+        <button id="btnConfirmEdit" type="button" class="flex-1 min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">
+          Guardar cambios
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal personalizado de Confirmación (sin confirm/alert nativos) -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4">
+      <div class="space-y-1.5">
+        <h3 id="confirmTitle" class="text-lg font-extrabold text-white">Confirmar acción</h3>
+        <p id="confirmMessage" class="text-sm text-slate-300 leading-relaxed"></p>
+      </div>
+      <div class="flex gap-2.5">
+        <button id="btnCancelConfirm" type="button" class="flex-1 min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm">
+          Cancelar
+        </button>
+        <button id="btnAcceptConfirm" type="button" class="flex-1 min-h-[48px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm">
+          Sí, eliminar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Aplicación: Captura GPS de Campo
+     * - Persistencia en localStorage
+     * - Envío nativo de CSV vía Web Share API (WhatsApp, Gmail, etc.) con respaldo de descarga automática
+     * - CSV UTF-8 con BOM (\uFEFF) para QGIS y Microsoft Excel
+     * - CRS fijo en EPSG:4326 (WGS84)
+     */
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY_POINTS = 'captura_gps_campo_puntos_v1';
+      const STORAGE_KEY_NEXT_ID = 'captura_gps_campo_next_id_v1';
+
+      const GEO_OPTIONS = {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      };
+
+      // Estado de la aplicación
+      let points = [];
+      let nextId = 1;
+      let currentFix = null; // { lat, lon, accuracy, timestamp }
+      let isLocating = false;
+      let editingPointId = null;
+      let pendingConfirmCallback = null;
+      let toastTimer = null;
+
+      // Referencias DOM
+      const els = {
+        httpsWarning: document.getElementById('httpsWarning'),
+        headerCount: document.getElementById('headerCount'),
+        listCountText: document.getElementById('listCountText'),
+        gpsDot: document.getElementById('gpsDot'),
+        gpsStatusText: document.getElementById('gpsStatusText'),
+        gpsSubText: document.getElementById('gpsSubText'),
+        accuracyBadge: document.getElementById('accuracyBadge'),
+        latDisplay: document.getElementById('latDisplay'),
+        lonDisplay: document.getElementById('lonDisplay'),
+        gpsErrorBox: document.getElementById('gpsErrorBox'),
+        btnRefreshGps: document.getElementById('btnRefreshGps'),
+        refreshIcon: document.getElementById('refreshIcon'),
+        btnRefreshLabel: document.getElementById('btnRefreshLabel'),
+        noteInput: document.getElementById('noteInput'),
+        btnSavePoint: document.getElementById('btnSavePoint'),
+        btnSaveLabel: document.getElementById('btnSaveLabel'),
+        btnExportCsv: document.getElementById('btnExportCsv'),
+        btnClearList: document.getElementById('btnClearList'),
+        emptyState: document.getElementById('emptyState'),
+        pointsList: document.getElementById('pointsList'),
+        toast: document.getElementById('toast'),
+        // Modal edición
+        editModal: document.getElementById('editModal'),
+        editPointIdLabel: document.getElementById('editPointIdLabel'),
+        editNoteInput: document.getElementById('editNoteInput'),
+        btnCloseEdit: document.getElementById('btnCloseEdit'),
+        btnCancelEdit: document.getElementById('btnCancelEdit'),
+        btnConfirmEdit: document.getElementById('btnConfirmEdit'),
+        // Modal confirmación
+        confirmModal: document.getElementById('confirmModal'),
+        confirmTitle: document.getElementById('confirmTitle'),
+        confirmMessage: document.getElementById('confirmMessage'),
+        btnCancelConfirm: document.getElementById('btnCancelConfirm'),
+        btnAcceptConfirm: document.getElementById('btnAcceptConfirm'),
+      };
+
+      // Verificar si el contexto es seguro (HTTPS o localhost)
+      function checkSecureContext() {
+        const isLocalhost =
+          location.hostname === 'localhost' ||
+          location.hostname === '127.0.0.1' ||
+          location.hostname === '';
+        if (!window.isSecureContext && !isLocalhost) {
+          els.httpsWarning.classList.remove('hidden');
+        }
+      }
+
+      // Cargar datos persistidos desde localStorage
+      function loadState() {
+        try {
+          const rawPoints = localStorage.getItem(STORAGE_KEY_POINTS);
+          if (rawPoints) {
+            const parsed = JSON.parse(rawPoints);
+            if (Array.isArray(parsed)) {
+              points = parsed;
+            }
+          }
+          const rawNextId = parseInt(localStorage.getItem(STORAGE_KEY_NEXT_ID) || '1', 10);
+          const maxExistingId = points.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0);
+          nextId = Math.max(isNaN(rawNextId) ? 1 : rawNextId, maxExistingId + 1);
+        } catch (err) {
+          console.error('Error leyendo localStorage:', err);
+          showToast('No se pudieron cargar los datos guardados previamente.', true);
+        }
+      }
+
+      // Guardar estado en localStorage
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY_POINTS, JSON.stringify(points));
+          localStorage.setItem(STORAGE_KEY_NEXT_ID, String(nextId));
+        } catch (err) {
+          console.error('Error escribiendo localStorage:', err);
+          showToast('Error al guardar en la memoria local del navegador.', true);
+        }
+      }
+
+      // Mostrar notificación toast temporal
+      function showToast(message, isError = false) {
+        if (toastTimer) clearTimeout(toastTimer);
+        els.toast.textContent = message;
+        els.toast.className =
+          'pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm rounded-xl px-4 py-3 text-center text-sm font-bold shadow-2xl transition-all duration-200 border ' +
+          (isError
+            ? 'bg-rose-950 border-rose-500/70 text-rose-100 opacity-100 translate-y-0'
+            : 'bg-slate-800 border-emerald-500/50 text-emerald-200 opacity-100 translate-y-0');
+
+        toastTimer = setTimeout(() => {
+          els.toast.classList.remove('opacity-100', 'translate-y-0');
+          els.toast.classList.add('opacity-0', 'translate-y-4');
+        }, 2800);
+      }
+
+      // Formatear fecha/hora local legible (YYYY-MM-DD HH:MM:SS)
+      function formatLocalTimestamp(date = new Date()) {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+          date.getHours()
+        )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+      }
+
+      // Interpretar errores de Geolocation API en español claro
+      function getGeoErrorMessage(error) {
+        if (!error) return 'Error desconocido al obtener la ubicación.';
+        switch (error.code) {
+          case error.PERMISSION_DENIED:
+            return 'Permiso denegado: habilita el acceso a la ubicación en los ajustes del navegador/celular y vuelve a intentarlo.';
+          case error.POSITION_UNAVAILABLE:
+            return 'Señal GPS no disponible en este momento. Intenta acercarte a un espacio abierto.';
+          case error.TIMEOUT:
+            return 'Se agotó el tiempo de espera (15 s) para obtener el GPS. Pulsa de nuevo para reintentar.';
+          default:
+            return `No se pudo obtener la ubicación (${error.message || 'error del sensor'}).`;
+        }
+      }
+
+      // Actualizar interfaz visual del bloque GPS
+      function setGpsUiLoading() {
+        els.gpsErrorBox.classList.add('hidden');
+        els.gpsDot.className = 'h-3.5 w-3.5 rounded-full bg-sky-400 animate-gps shrink-0';
+        els.gpsStatusText.textContent = 'Buscando señal GPS...';
+        els.gpsSubText.textContent = 'Alta precisión activa (máx. 15 s)';
+        els.refreshIcon.classList.add('animate-spin');
+        els.btnRefreshLabel.textContent = 'Obteniendo ubicación...';
+        els.btnRefreshGps.disabled = true;
+      }
+
+      function setGpsUiSuccess(fix) {
+        els.gpsErrorBox.classList.add('hidden');
+        const acc = Math.round(fix.accuracy);
+
+        // Color semafórico según precisión en metros
+        let badgeClasses = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        let dotClass = 'bg-emerald-400';
+        if (acc > 25) {
+          badgeClasses = 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+          dotClass = 'bg-rose-400';
+        } else if (acc > 10) {
+          badgeClasses = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+          dotClass = 'bg-amber-400';
+        }
+
+        els.gpsDot.className = `h-3.5 w-3.5 rounded-full ${dotClass} shrink-0`;
+        els.gpsStatusText.textContent = 'Ubicación GPS lista';
+        els.gpsSubText.textContent = `Actualizado: ${formatLocalTimestamp(new Date(fix.timestamp))}`;
+        els.accuracyBadge.textContent = `±${acc} m`;
+        els.accuracyBadge.className = `shrink-0 rounded-xl px-2.5 py-1 text-xs font-extrabold border ${badgeClasses}`;
+        els.accuracyBadge.classList.remove('hidden');
+
+        els.latDisplay.textContent = fix.lat.toFixed(6);
+        els.lonDisplay.textContent = fix.lon.toFixed(6);
+
+        els.refreshIcon.classList.remove('animate-spin');
+        els.btnRefreshLabel.textContent = 'Obtener / Actualizar ubicación';
+        els.btnRefreshGps.disabled = false;
+      }
+
+      function setGpsUiError(message) {
+        els.gpsDot.className = 'h-3.5 w-3.5 rounded-full bg-rose-500 shrink-0';
+        els.gpsStatusText.textContent = 'No se pudo leer el GPS';
+        els.gpsSubText.textContent = 'Revisa permisos o cobertura al aire libre';
+        els.gpsErrorBox.textContent = message;
+        els.gpsErrorBox.classList.remove('hidden');
+
+        els.refreshIcon.classList.remove('animate-spin');
+        els.btnRefreshLabel.textContent = 'Reintentar ubicación GPS';
+        els.btnRefreshGps.disabled = false;
+      }
+
+      // Obtener posición GPS como Promesa
+      function requestGpsPosition() {
+        return new Promise((resolve, reject) => {
+          if (!navigator.geolocation) {
+            reject(new Error('Tu navegador no soporta geolocalización GPS.'));
+            return;
+          }
+          if (isLocating) {
+            reject(new Error('Ya hay una lectura GPS en curso.'));
+            return;
+          }
+
+          isLocating = true;
+          setGpsUiLoading();
+
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              isLocating = false;
+              const fix = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracy: pos.coords.accuracy,
+                timestamp: pos.timestamp || Date.now(),
+              };
+              currentFix = fix;
+              setGpsUiSuccess(fix);
+              resolve(fix);
+            },
+            (err) => {
+              isLocating = false;
+              const msg = getGeoErrorMessage(err);
+              setGpsUiError(msg);
+              reject(new Error(msg));
+            },
+            GEO_OPTIONS
+          );
+        });
+      }
+
+      // Acción: Guardar punto nuevo
+      async function handleSavePoint() {
+        const noteText = els.noteInput.value.trim();
+
+        els.btnSavePoint.disabled = true;
+        els.btnSaveLabel.textContent = 'Obteniendo GPS...';
+
+        try {
+          // Obtenemos una lectura fresca en el momento de guardar
+          const fix = await requestGpsPosition();
+
+          const newPoint = {
+            id: nextId++,
+            fecha_hora: formatLocalTimestamp(new Date(fix.timestamp)),
+            lat: Number(fix.lat.toFixed(7)),
+            lon: Number(fix.lon.toFixed(7)),
+            precision_m: Number(fix.accuracy.toFixed(1)),
+            nota: noteText,
+            crs: 'EPSG:4326',
+          };
+
+          // Agregar al inicio para ver el último guardado arriba
+          points.unshift(newPoint);
+          saveState();
+          renderPoints();
+
+          els.noteInput.value = '';
+          showToast(`Punto #${newPoint.id} guardado (±${Math.round(newPoint.precision_m)} m)`);
+        } catch (err) {
+          showToast(err.message || 'No se pudo guardar el punto.', true);
+        } finally {
+          els.btnSavePoint.disabled = false;
+          els.btnSaveLabel.textContent = 'Guardar punto';
+        }
+      }
+
+      // Renderizar lista de puntos y contadores
+      function renderPoints() {
+        const total = points.length;
+        els.headerCount.textContent = String(total);
+        els.listCountText.textContent = `Total: ${total}`;
+        els.btnExportCsv.disabled = total === 0;
+        els.btnClearList.disabled = total === 0;
+
+        els.pointsList.innerHTML = '';
+        if (total === 0) {
+          els.emptyState.classList.remove('hidden');
+          return;
+        }
+        els.emptyState.classList.add('hidden');
+
+        points.forEach((pt) => {
+          const card = document.createElement('article');
+          card.className = 'rounded-2xl bg-slate-900 border border-slate-700/90 p-3.5 space-y-2.5 shadow-sm';
+
+          const acc = Math.round(Number(pt.precision_m) || 0);
+          let accClass = 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30';
+          if (acc > 25) accClass = 'text-rose-300 bg-rose-500/15 border-rose-500/30';
+          else if (acc > 10) accClass = 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+
+          // Cabecera de la tarjeta
+          const topRow = document.createElement('div');
+          topRow.className = 'flex items-center justify-between gap-2';
+
+          const idWrap = document.createElement('div');
+          idWrap.className = 'flex items-center gap-2 min-w-0';
+
+          const idBadge = document.createElement('span');
+          idBadge.className = 'inline-flex items-center rounded-lg bg-slate-800 border border-slate-600 px-2 py-0.5 text-xs font-extrabold text-white';
+          idBadge.textContent = `#${pt.id}`;
+
+          const dateSpan = document.createElement('span');
+          dateSpan.className = 'text-xs text-slate-400 truncate';
+          dateSpan.textContent = pt.fecha_hora;
+
+          idWrap.appendChild(idBadge);
+          idWrap.appendChild(dateSpan);
+
+          const accSpan = document.createElement('span');
+          accSpan.className = `shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${accClass}`;
+          accSpan.textContent = `±${acc} m`;
+
+          topRow.appendChild(idWrap);
+          topRow.appendChild(accSpan);
+
+          // Nota descriptiva
+          const noteEl = document.createElement('p');
+          if (pt.nota && pt.nota.trim().length > 0) {
+            noteEl.className = 'text-sm font-medium text-slate-100 leading-snug break-words';
+            noteEl.textContent = pt.nota;
+          } else {
+            noteEl.className = 'text-sm italic text-slate-500';
+            noteEl.textContent = '(Sin nota descriptiva)';
+          }
+
+          // Coordenadas y botones de acción
+          const bottomRow = document.createElement('div');
+          bottomRow.className = 'flex items-center justify-between gap-2 pt-1 border-t border-slate-800';
+
+          const coordsEl = document.createElement('span');
+          coordsEl.className = 'font-mono text-xs text-slate-300';
+          coordsEl.textContent = `${Number(pt.lat).toFixed(6)}, ${Number(pt.lon).toFixed(6)}`;
+
+          const actionsEl = document.createElement('div');
+          actionsEl.className = 'flex items-center gap-1.5';
+
+          const btnEdit = document.createElement('button');
+          btnEdit.type = 'button';
+          btnEdit.className = 'min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 transition';
+          btnEdit.textContent = 'Editar';
+          btnEdit.addEventListener('click', () => openEditModal(pt.id));
+
+          const btnDelete = document.createElement('button');
+          btnDelete.type = 'button';
+          btnDelete.className = 'min-h-[38px] px-3 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-xs font-bold text-rose-300 transition';
+          btnDelete.textContent = 'Eliminar';
+          btnDelete.addEventListener('click', () => {
+            openConfirmModal(
+              `¿Eliminar punto #${pt.id}?`,
+              'Esta acción quitará el punto de la lista local de forma permanente.',
+              () => {
+                points = points.filter((p) => p.id !== pt.id);
+                saveState();
+                renderPoints();
+                showToast(`Punto #${pt.id} eliminado.`);
+              }
+            );
+          });
+
+          actionsEl.appendChild(btnEdit);
+          actionsEl.appendChild(btnDelete);
+
+          bottomRow.appendChild(coordsEl);
+          bottomRow.appendChild(actionsEl);
+
+          card.appendChild(topRow);
+          card.appendChild(noteEl);
+          card.appendChild(bottomRow);
+          els.pointsList.appendChild(card);
+        });
+      }
+
+      // Modal Editar
+      function openEditModal(pointId) {
+        const pt = points.find((p) => p.id === pointId);
+        if (!pt) return;
+        editingPointId = pointId;
+        els.editPointIdLabel.textContent = `#${pt.id}`;
+        els.editNoteInput.value = pt.nota || '';
+        els.editModal.classList.remove('hidden');
+        setTimeout(() => els.editNoteInput.focus(), 80);
+      }
+
+      function closeEditModal() {
+        editingPointId = null;
+        els.editModal.classList.add('hidden');
+      }
+
+      function confirmEditModal() {
+        if (editingPointId === null) return;
+        const pt = points.find((p) => p.id === editingPointId);
+        if (pt) {
+          pt.nota = els.editNoteInput.value.trim();
+          saveState();
+          renderPoints();
+          showToast(`Nota del punto #${pt.id} actualizada.`);
+        }
+        closeEditModal();
+      }
+
+      // Modal Confirmación
+      function openConfirmModal(title, message, onConfirm) {
+        els.confirmTitle.textContent = title;
+        els.confirmMessage.textContent = message;
+        pendingConfirmCallback = onConfirm;
+        els.confirmModal.classList.remove('hidden');
+      }
+
+      function closeConfirmModal() {
+        pendingConfirmCallback = null;
+        els.confirmModal.classList.add('hidden');
+      }
+
+      // Escapar valores CSV correctamente (RFC 4180)
+      function escapeCsvField(value) {
+        const str = value === null || value === undefined ? '' : String(value);
+        if (/[",\r\n]/.test(str)) {
+          return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+      }
+
+      // Descarga clásica de respaldo si el navegador no soporta compartir archivos
+      function descargarCsvFallback(blob, fileName) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`Archivo ${fileName} descargado.`);
+      }
+
+      // Enviar ubicaciones (CSV UTF-8 con BOM) vía menú nativo de compartir (WhatsApp, Gmail, etc.)
+      async function handleSendLocations() {
+        if (points.length === 0) {
+          showToast('No hay puntos para enviar.', true);
+          return;
+        }
+
+        const headers = ['id', 'fecha_hora', 'lat', 'lon', 'precision_m', 'nota', 'crs'];
+        // Orden cronológico ascendente por ID para la tabla GIS
+        const sortedPoints = [...points].sort((a, b) => a.id - b.id);
+
+        const rows = sortedPoints.map((pt) => [
+          pt.id,
+          pt.fecha_hora,
+          pt.lat,
+          pt.lon,
+          pt.precision_m,
+          pt.nota || '',
+          pt.crs || 'EPSG:4326',
+        ]);
+
+        const csvLines = [
+          headers.join(','),
+          ...rows.map((row) => row.map(escapeCsvField).join(',')),
+        ];
+
+        // Prefijo BOM UTF-8 (\uFEFF) => utf-8-sig
+        const csvContent = '\uFEFF' + csvLines.join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const fileName = `puntos_gps_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
+          now.getDate()
+        )}_${pad(now.getHours())}${pad(now.getMinutes())}.csv`;
+
+        const csvFile = new File([blob], fileName, { type: 'text/csv' });
+
+        // Intentar abrir el menú nativo de compartir del celular (WhatsApp, Gmail, etc.)
+        if (navigator.canShare && navigator.canShare({ files: [csvFile] })) {
+          try {
+            await navigator.share({
+              title: 'Ubicaciones GPS',
+              text: `Adjunto ${sortedPoints.length} ubicaciones registradas en campo.`,
+              files: [csvFile],
+            });
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              // El usuario canceló el menú de compartir sin error
+              return;
+            }
+            console.warn('No se pudo compartir archivo, usando descarga de respaldo:', err);
+          }
+        }
+
+        // Respaldo automático si el dispositivo/navegador no admite adjuntar archivos
+        descargarCsvFallback(blob, fileName);
+      }
+
+      // Limpiar toda la lista con confirmación previa
+      function handleClearList() {
+        if (points.length === 0) return;
+        openConfirmModal(
+          '¿Limpiar toda la lista?',
+          `Se borrarán los ${points.length} puntos guardados en este celular. Asegúrate de haber enviado o descargado el CSV primero.`,
+          () => {
+            points = [];
+            nextId = 1;
+            saveState();
+            renderPoints();
+            showToast('Lista de puntos vaciada.');
+          }
+        );
+      }
+
+      // Enlazar eventos
+      function bindEvents() {
+        els.btnRefreshGps.addEventListener('click', () => {
+          requestGpsPosition().catch(() => {
+            /* Error ya mostrado en la tarjeta GPS */
+          });
+        });
+
+        els.btnSavePoint.addEventListener('click', handleSavePoint);
+        els.btnExportCsv.addEventListener('click', handleSendLocations);
+        els.btnClearList.addEventListener('click', handleClearList);
+
+        // Eventos modal edición
+        els.btnCloseEdit.addEventListener('click', closeEditModal);
+        els.btnCancelEdit.addEventListener('click', closeEditModal);
+        els.btnConfirmEdit.addEventListener('click', confirmEditModal);
+
+        // Eventos modal confirmación
+        els.btnCancelConfirm.addEventListener('click', closeConfirmModal);
+        els.btnAcceptConfirm.addEventListener('click', () => {
+          const cb = pendingConfirmCallback;
+          closeConfirmModal();
+          if (typeof cb === 'function') cb();
+        });
+      }
+
+      // Inicialización
+      function init() {
+        checkSecureContext();
+        loadState();
+        bindEvents();
+        renderPoints();
+      }
+
+      window.addEventListener('DOMContentLoaded', init);
+    })();
+  </script>
+</body>
+</html>
